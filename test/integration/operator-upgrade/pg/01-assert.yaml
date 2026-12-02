@@ -20,6 +20,7 @@ commands:
         <(                                                                                                 \
           curl -fsSL https://check-dev.percona.com/versions/v1/pg-operator/${PREVIOUS_PG_OPERATOR_VERSION} | \
           yq -P '
+            select(di == 0) |
             .versions[] |
             {
                 \"status\": \"installed\",
