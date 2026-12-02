@@ -438,6 +438,44 @@ func TestDatabaseClusterValidator_ValidateCreate(t *testing.T) { //nolint:mainti
 			},
 			wantError: nil,
 		},
+		// Backup schedules
+		{
+			name: "Postgresql schedules share a backup storage",
+			modify: func(db *everestv1alpha1.DatabaseCluster) {
+				db.Spec.Engine.Type = everestv1alpha1.DatabaseEnginePostgresql
+				db.Spec.Engine.Version = dbcTestPgDbVersion
+				db.Spec.Backup.Schedules = []everestv1alpha1.BackupSchedule{
+					{BackupStorageName: "s3"},
+					{BackupStorageName: "s3"},
+				}
+			},
+			wantError: apierrors.NewInvalid(dbClusterGroupKind, dbcTestDbName, field.ErrorList{
+				errInvalidField(dbcBackupSchedulesPath.Index(1).Child("backupStorageName"), "s3",
+					"postgres clusters can't use the same storage for the different schedules"),
+			}),
+		},
+		{
+			name: "Postgresql schedules on different backup storages",
+			modify: func(db *everestv1alpha1.DatabaseCluster) {
+				db.Spec.Engine.Type = everestv1alpha1.DatabaseEnginePostgresql
+				db.Spec.Engine.Version = dbcTestPgDbVersion
+				db.Spec.Backup.Schedules = []everestv1alpha1.BackupSchedule{
+					{BackupStorageName: "s3"},
+					{BackupStorageName: "s3-other"},
+				}
+			},
+			wantError: nil,
+		},
+		{
+			name: "PSMDB schedules share a backup storage",
+			modify: func(db *everestv1alpha1.DatabaseCluster) {
+				db.Spec.Backup.Schedules = []everestv1alpha1.BackupSchedule{
+					{BackupStorageName: "s3"},
+					{BackupStorageName: "s3"},
+				}
+			},
+			wantError: nil,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -730,6 +768,90 @@ func TestDatabaseClusterValidator_ValidateUpdate(t *testing.T) {
 			}),
 		},
 		// there are no valid cases so far when SplitHorizonDNSConfig can be changed for existing cluster.
+		// backup schedules
+		{
+			name: "Add Postgresql schedule on a backup storage already in use",
+			oldDb: &everestv1alpha1.DatabaseCluster{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      dbcTestDbName,
+					Namespace: dbcTestDbNamespace,
+				},
+				Spec: everestv1alpha1.DatabaseClusterSpec{
+					Engine: everestv1alpha1.Engine{
+						Type:    everestv1alpha1.DatabaseEnginePostgresql,
+						Version: dbcTestPgDbVersion,
+					},
+					Backup: everestv1alpha1.Backup{
+						Schedules: []everestv1alpha1.BackupSchedule{
+							{BackupStorageName: "s3"},
+						},
+					},
+				},
+			},
+			newDb: &everestv1alpha1.DatabaseCluster{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      dbcTestDbName,
+					Namespace: dbcTestDbNamespace,
+				},
+				Spec: everestv1alpha1.DatabaseClusterSpec{
+					Engine: everestv1alpha1.Engine{
+						Type:    everestv1alpha1.DatabaseEnginePostgresql,
+						Version: dbcTestPgDbVersion,
+					},
+					Backup: everestv1alpha1.Backup{
+						Schedules: []everestv1alpha1.BackupSchedule{
+							{BackupStorageName: "s3"},
+							{BackupStorageName: "s3"},
+						},
+					},
+				},
+			},
+			wantErr: apierrors.NewInvalid(dbClusterGroupKind, dbcTestDbName, field.ErrorList{
+				errInvalidField(dbcBackupSchedulesPath.Index(1).Child("backupStorageName"), "s3",
+					"postgres clusters can't use the same storage for the different schedules"),
+			}),
+		},
+		{
+			name: "Update Postgresql cluster that already shares a backup storage",
+			oldDb: &everestv1alpha1.DatabaseCluster{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      dbcTestDbName,
+					Namespace: dbcTestDbNamespace,
+				},
+				Spec: everestv1alpha1.DatabaseClusterSpec{
+					Engine: everestv1alpha1.Engine{
+						Type:    everestv1alpha1.DatabaseEnginePostgresql,
+						Version: dbcTestPgDbVersion,
+					},
+					Backup: everestv1alpha1.Backup{
+						Schedules: []everestv1alpha1.BackupSchedule{
+							{BackupStorageName: "s3"},
+							{BackupStorageName: "s3"},
+						},
+					},
+				},
+			},
+			newDb: &everestv1alpha1.DatabaseCluster{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       dbcTestDbName,
+					Namespace:  dbcTestDbNamespace,
+					Finalizers: []string{consts.UpstreamClusterCleanupFinalizer},
+				},
+				Spec: everestv1alpha1.DatabaseClusterSpec{
+					Engine: everestv1alpha1.Engine{
+						Type:    everestv1alpha1.DatabaseEnginePostgresql,
+						Version: dbcTestPgDbVersion,
+					},
+					Backup: everestv1alpha1.Backup{
+						Schedules: []everestv1alpha1.BackupSchedule{
+							{BackupStorageName: "s3"},
+							{BackupStorageName: "s3"},
+						},
+					},
+				},
+			},
+			wantErr: nil,
+		},
 	}
 
 	for _, tc := range testCases {

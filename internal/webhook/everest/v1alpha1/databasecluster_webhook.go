@@ -64,6 +64,9 @@ var (
 	// .spec.engineFeatures.psmdb.
 	dbcPsmdbEngineFeaturesPath    = dbcEngineFeaturesPath.Child("psmdb")
 	dbcPsmdbShdcEngineFeaturePath = dbcPsmdbEngineFeaturesPath.Child("splitHorizonDnsConfigName")
+
+	// .spec.backup.schedules.
+	dbcBackupSchedulesPath = specPath.Child("backup", "schedules")
 )
 
 var dbClusterGroupKind = everestv1alpha1.GroupVersion.WithKind(consts.DatabaseClusterKind).GroupKind()
@@ -131,6 +134,10 @@ func (v *DatabaseClusterValidator) ValidateCreate(ctx context.Context, db *evere
 		allErrs = append(allErrs, errs...)
 	}
 
+	if errs := validatePGScheduleStorages(db); errs != nil {
+		allErrs = append(allErrs, errs...)
+	}
+
 	if warn := db.Spec.Proxy.Expose.Type.DeprecationWarning(); warn != "" {
 		warns = append(warns, warn)
 	}
@@ -174,6 +181,13 @@ func (v *DatabaseClusterValidator) ValidateUpdate(ctx context.Context, oldDb, ne
 
 	if errs := v.validateEngineFeaturesOnUpdate(ctx, oldDb, newDb); errs != nil {
 		allErrs = append(allErrs, errs...)
+	}
+
+	// Only when schedules change, so existing clusters can still be updated (e.g. finalizers).
+	if !slices.Equal(oldDb.Spec.Backup.Schedules, newDb.Spec.Backup.Schedules) {
+		if errs := validatePGScheduleStorages(newDb); errs != nil {
+			allErrs = append(allErrs, errs...)
+		}
 	}
 
 	if warn := newDb.Spec.Proxy.Expose.Type.DeprecationWarning(); warn != "" {
@@ -322,6 +336,26 @@ func (v *DatabaseClusterValidator) validateLoadBalancerConfig(ctx context.Contex
 	}
 
 	return nil
+}
+
+// validatePGScheduleStorages rejects PostgreSQL schedules that share a backup storage.
+func validatePGScheduleStorages(db *everestv1alpha1.DatabaseCluster) field.ErrorList {
+	if db.Spec.Engine.Type != everestv1alpha1.DatabaseEnginePostgresql {
+		return nil
+	}
+
+	var allErrs field.ErrorList
+	seen := make(map[string]struct{}, len(db.Spec.Backup.Schedules))
+	for i, s := range db.Spec.Backup.Schedules {
+		if _, ok := seen[s.BackupStorageName]; ok {
+			allErrs = append(allErrs, errInvalidField(dbcBackupSchedulesPath.Index(i).Child("backupStorageName"), s.BackupStorageName,
+				"postgres clusters can't use the same storage for the different schedules"))
+			continue
+		}
+		seen[s.BackupStorageName] = struct{}{}
+	}
+
+	return allErrs
 }
 
 func (v *DatabaseClusterValidator) validateEngineFeaturesOnCreate(ctx context.Context, dbObj *everestv1alpha1.DatabaseCluster) field.ErrorList {
